@@ -1,0 +1,255 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { ApiError, data, message, post, request } from './api';
+import { bytes, date } from './format';
+import { ShareForm } from './ShareForm';
+
+type User = { email: string };
+type RecordFile = { id: number; name: string; size_bytes: number; extension: string; created_at: string };
+type FileList = { data: RecordFile[]; meta: { total_pages: number } };
+type Usage = { used_bytes: number; limit_bytes: number };
+type State = 'loading' | 'guest' | 'mfa_pending' | 'authenticated' | 'unreachable';
+
+export function Admin() {
+  const [state, setState] = useState<State>('loading');
+  const [user, setUser] = useState<User>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const onExpired = useCallback(() => {
+    setError('セッションの有効期限が切れました。再度ログインしてください。');
+    setState('guest');
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      setUser(await data<User>('/auth/me'));
+      setState('authenticated');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setState('guest');
+      } else {
+        setError(message(error));
+        setState('unreachable');
+      }
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      if (state === 'guest') {
+        await post('/auth/login', { email: form.get('email'), password: form.get('password') });
+        setState('mfa_pending');
+      } else {
+        await post('/auth/mfa/totp', { code: form.get('code') });
+        await refresh();
+      }
+    } catch (error) {
+      setError(error instanceof ApiError && error.status === 401
+        ? state === 'guest' ? 'メールアドレスとパスワードを確認してください。'
+          : '認証コードを確認してください。時間切れの場合はログインに戻ってください。'
+        : message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    setBusy(true);
+    setError('');
+    try {
+      await post('/auth/logout');
+      setUser(undefined);
+      setState('guest');
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (state === 'authenticated') {
+    return <Workspace email={user?.email ?? ''} logout={logout} logoutBusy={busy} logoutError={error}
+      onExpired={onExpired} />;
+  }
+
+  return (
+    <main className="centered">
+      <section className="card account" aria-labelledby="account-heading">
+        <h1 id="account-heading">{state === 'mfa_pending' ? '認証コードの確認' : '管理者ログイン'}</h1>
+        {error && <p className="notice error" role="alert">{error}</p>}
+        {state === 'loading' && <p role="status">接続中…</p>}
+        {state === 'unreachable' && <button className="primary" onClick={() => { setError(''); void refresh(); }}>再試行</button>}
+        {(state === 'guest' || state === 'mfa_pending') && (
+          <form key={state} onSubmit={submit} className="form">
+            {state === 'guest' ? <>
+              <label>メールアドレス<input name="email" type="email" autoComplete="username" required /></label>
+              <label>パスワード<input name="password" type="password" autoComplete="current-password" required /></label>
+            </> : <>
+              <p className="muted">認証アプリに表示される6桁のコードを入力してください。</p>
+              <label>認証コード<input name="code" inputMode="numeric" autoComplete="one-time-code"
+                pattern="[0-9]{6}" maxLength={6} required /></label>
+            </>}
+            <button className="primary" disabled={busy}>{state === 'guest' ? 'ログイン' : '認証する'}</button>
+            {state === 'mfa_pending' && <button type="button" disabled={busy} onClick={logout}>ログインに戻る</button>}
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
+  email: string; logout: () => Promise<void>; logoutBusy: boolean; logoutError: string; onExpired: () => void;
+}) {
+  const [files, setFiles] = useState<FileList>();
+  const [usage, setUsage] = useState<Usage>();
+  const [selected, setSelected] = useState<File>();
+  const [shareFile, setShareFile] = useState<RecordFile>();
+  const [page, setPage] = useState(1);
+  const [term, setTerm] = useState('');
+  const [search, setSearch] = useState('');
+  const [revision, revise] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [listError, setListError] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [notice, setNotice] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ page: String(page), q: search });
+    setListError('');
+    setLoading(true);
+    void Promise.all([
+      request('/files?' + params, { signal: controller.signal }).then((response): Promise<FileList> => response.json()),
+      data<Usage>('/files/usage', { signal: controller.signal }),
+    ]).then(([list, storage]) => {
+      if (controller.signal.aborted) return;
+      setFiles(list);
+      setUsage(storage);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && error.status === 401) onExpired();
+      else setListError(message(error));
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [page, search, revision, onExpired]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const confirmLeave = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener('beforeunload', confirmLeave);
+    return () => window.removeEventListener('beforeunload', confirmLeave);
+  }, [busy]);
+
+  function selectFile(file?: File) {
+    setSelected(file);
+    setUploadError('');
+    setNotice('');
+  }
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    setUploadError('');
+    setNotice('');
+    if (selected.size > 20 * 1024 ** 2) {
+      setUploadError('1ファイルの上限は20 MiBです。');
+      return;
+    }
+    setBusy(true);
+    const element = event.currentTarget;
+    const form = new FormData();
+    form.set('file', selected);
+    try {
+      const result = await post('/files', form);
+      const { data: file }: { data: RecordFile } = await result.json();
+      element.reset();
+      setSelected(undefined);
+      setPage(1);
+      setTerm('');
+      setSearch('');
+      revise((value) => value + 1);
+      setNotice(file.name + 'をアップロードしました。');
+      setShareFile(file);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onExpired();
+      else setUploadError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="workspace">
+      <div className="page-heading">
+        <div><h1>ファイル管理</h1><p className="muted">{email}</p></div>
+        <button onClick={logout} disabled={logoutBusy}>ログアウト</button>
+      </div>
+      {logoutError && <p className="notice error" role="alert">{logoutError}</p>}
+      <div className="workspace-grid">
+        <div className="stack">
+          <section className="card" aria-labelledby="upload-heading">
+            <h2 id="upload-heading">アップロード</h2>
+            <form className="form" onSubmit={upload}>
+              <label className="file-picker" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                if (event.dataTransfer.files.length !== 1) {
+                  setUploadError('ファイルは1つずつ選択してください。');
+                  return;
+                }
+                if (fileInput.current) fileInput.current.value = '';
+                selectFile(event.dataTransfer.files[0]);
+              }}>
+                ファイルを選択、またはここにドロップ
+                <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.zip,.docx,.xlsx"
+                  onChange={(event) => selectFile(event.target.files?.[0])} disabled={busy} />
+              </label>
+              {selected && <p className="muted small filename">選択中 · {selected.name}（{bytes(selected.size)}）</p>}
+              <p className="muted small">1ファイル20 MiBまで。信頼できるファイルを選択してください。</p>
+              {uploadError && <p className="notice error" role="alert">{uploadError}</p>}
+              {notice && <p className="notice success" role="status">{notice}</p>}
+              <button className="primary" disabled={!selected || busy}>{busy ? 'アップロード中…' : 'アップロード'}</button>
+            </form>
+          </section>
+          <section className="card" aria-labelledby="files-heading">
+            <div className="section-heading"><h2 id="files-heading">ファイル一覧</h2>
+              {usage && <span className="muted small">{bytes(usage.used_bytes)} / {bytes(usage.limit_bytes)} 使用中</span>}
+            </div>
+            <form className="search" onSubmit={(event) => {
+              event.preventDefault();
+              setPage(1);
+              setSearch(term);
+            }}>
+              <input type="search" aria-label="ファイル名を検索" placeholder="ファイル名で検索" value={term}
+                maxLength={255} onChange={(event) => setTerm(event.target.value)} />
+              <button>検索</button>
+            </form>
+            {listError ? <div className="notice error" role="alert">{listError} <button onClick={() => revise((value) => value + 1)}>再試行</button></div>
+              : loading && !files ? <p role="status">ファイルを読み込み中…</p>
+                : files?.data.length === 0 ? <p className="empty">{search ? '一致するファイルがありません。' : 'アップロード済みのファイルはありません。'}</p>
+                  : <ul className="files" aria-busy={loading}>
+                    {files?.data.map((file) => <li key={file.id}>
+                      <div><strong className="filename">{file.name}</strong><div className="muted small">{bytes(file.size_bytes)} · {date(file.created_at)}</div></div>
+                      <button aria-label={file.name + 'の共有設定'} onClick={() => setShareFile(file)}>共有設定</button>
+                    </li>)}
+                  </ul>}
+            {files && files.meta.total_pages > 1 && <nav className="pagination" aria-label="ファイル一覧のページ">
+              <button disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>前へ</button>
+              <span>{page} / {files.meta.total_pages}</span>
+              <button disabled={page >= files.meta.total_pages || loading} onClick={() => setPage(page + 1)}>次へ</button>
+            </nav>}
+          </section>
+        </div>
+        {shareFile && <ShareForm file={shareFile} key={shareFile.id} onExpired={onExpired} onClose={() => setShareFile(undefined)} />}
+      </div>
+    </main>
+  );
+}
