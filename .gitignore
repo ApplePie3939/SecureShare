@@ -1,2 +1,6 @@
 # 要件定義書などのドキュメント
 .docs/
+/.env
+/var/
+/frontend/node_modules/
+/frontend/dist/

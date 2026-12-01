@@ -1,0 +1,37 @@
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: secureshare
+      MYSQL_USER: secureshare
+      MYSQL_PASSWORD: local-secureshare
+      MYSQL_ROOT_PASSWORD: local-root
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u secureshare -p\"$$MYSQL_PASSWORD\" secureshare -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  api:
+    build: ./backend
+    environment:
+      APP_URL: https://localhost:5173
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set APP_ENCRYPTION_KEY in .env}
+      APP_HMAC_KEY: ${APP_HMAC_KEY:?Set APP_HMAC_KEY in .env}
+      DB_HOST: db
+      DB_DATABASE: secureshare
+      DB_USERNAME: secureshare
+      DB_PASSWORD: local-secureshare
+      STORAGE_PATH: /var/lib/secureshare/storage
+      SESSION_PATH: /var/lib/secureshare/sessions
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - private:/var/lib/secureshare
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  database:
+  private:

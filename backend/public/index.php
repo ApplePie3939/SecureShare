@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../src/bootstrap.php';
+require __DIR__ . '/../src/auth.php';
+require __DIR__ . '/../src/files.php';
+require __DIR__ . '/../src/shares.php';
+
+$requestId = bin2hex(random_bytes(12));
+header('X-Request-ID: ' . $requestId);
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+
+try {
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    if ($path === '/api/v1/health' && $method === 'GET') {
+        privateDirectory(env('STORAGE_PATH'));
+        secret('APP_ENCRYPTION_KEY');
+        secret('APP_HMAC_KEY');
+        db()->query('SELECT version FROM schema_migrations LIMIT 1')->closeCursor();
+        jsonData(['status' => 'ok']);
+        return;
+    }
+    $fileId = null;
+    if (is_string($path) && preg_match('~\A/api/v1/files/([1-9][0-9]*)/shares\z~', $path, $match)) {
+        $fileId = filter_var($match[1], FILTER_VALIDATE_INT) ?: null;
+        $path = $fileId === null ? $path : '/api/v1/files/:id/shares';
+    }
+    $route = "$method $path";
+    $actions = [
+        'GET /api/v1/csrf' => static fn () => jsonData(['token' => csrfToken()]),
+        'POST /api/v1/auth/login' => static fn () => jsonData(login(jsonBody())),
+        'POST /api/v1/auth/mfa/totp' => static fn () => jsonData(verifyTotp(jsonBody())),
+        'POST /api/v1/auth/logout' => static function (): void {
+            rotateSession([]);
+            http_response_code(204);
+        },
+        'GET /api/v1/auth/me' => static function (): void {
+            $user = adminUser();
+            jsonData(['id' => (int) $user['id'], 'email' => $user['email'], 'role' => $user['role'], 'recovery_codes_remaining' => 0]);
+        },
+        'GET /api/v1/files' => static fn () => fileList((int) adminUser()['id']),
+        'POST /api/v1/files' => static fn () => jsonData(uploadedFile((int) adminUser()['id']), 201),
+        'GET /api/v1/files/usage' => static function (): void {
+            $used = storageUsed(db(), (int) adminUser()['id']);
+            jsonData(['used_bytes' => $used, 'limit_bytes' => STORAGE_LIMIT, 'remaining_bytes' => STORAGE_LIMIT - $used]);
+        },
+        'GET /api/v1/files/:id/shares' => static fn () => jsonData(listShares((int) adminUser()['id'], $fileId)),
+        'POST /api/v1/files/:id/shares' => static fn () => jsonData(createShare((int) adminUser()['id'], $fileId, jsonBody()), 201),
+        'GET /api/v1/public/csrf' => static fn () => jsonData(['token' => csrfToken()]),
+        'POST /api/v1/public/shares/resolve' => static fn () => jsonData(resolveShare(jsonBody())),
+        'POST /api/v1/public/shares/unlock' => static fn () => jsonData(unlockShare(jsonBody())),
+        'GET /api/v1/public/shares/current' => static fn () => jsonData(currentShare()),
+        'GET /api/v1/public/shares/download' => static fn () => downloadShare(),
+    ];
+    if (!isset($actions[$route])) {
+        throw new ApiError(404, 'NOT_FOUND', 'ページが見つかりません。');
+    }
+    startSession(str_starts_with($path, '/api/v1/public/') ? 'public' : 'admin');
+    if ($method === 'POST') {
+        checkCsrf();
+    }
+    $actions[$route]();
+} catch (Throwable $error) {
+    if (!$error instanceof ApiError) {
+        error_log(json_encode(['request_id' => $requestId, 'status' => 500, 'exception' => $error::class,
+            'source' => basename($error->getFile()), 'line' => $error->getLine()]));
+        $error = new ApiError(500, 'INTERNAL_ERROR', '処理中にエラーが発生しました。');
+    }
+    if (!headers_sent()) {
+        http_response_code($error->status);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => ['code' => $error->errorCode, 'message' => $error->getMessage(),
+            'request_id' => $requestId]], JSON_UNESCAPED_UNICODE);
+    }
+}
