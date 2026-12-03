@@ -4,14 +4,16 @@ import { ApiError, data, message, post, remove, request } from './api';
 import { bytes, date } from './format';
 import { ShareForm } from './ShareForm';
 import { ConfirmAction } from './ConfirmAction';
+import { AccessLogs } from './AccessLogs';
 
 type User = { email: string };
 type RecordFile = { id: number; name: string; size_bytes: number; extension: string; created_at: string };
 type FileList = { data: RecordFile[]; meta: { total_pages: number } };
 type Usage = { used_bytes: number; limit_bytes: number };
 type State = 'loading' | 'guest' | 'mfa_pending' | 'authenticated' | 'unreachable';
+type AdminView = 'files' | 'logs';
 
-export function Admin() {
+export function Admin({ view }: { view: AdminView }) {
   const [state, setState] = useState<State>('loading');
   const [user, setUser] = useState<User>();
   const [busy, setBusy] = useState(false);
@@ -74,7 +76,7 @@ export function Admin() {
   }
 
   if (state === 'authenticated') {
-    return <Workspace email={user?.email ?? ''} logout={logout} logoutBusy={busy} logoutError={error}
+    return <Workspace view={view} email={user?.email ?? ''} logout={logout} logoutBusy={busy} logoutError={error}
       onExpired={onExpired} />;
   }
 
@@ -104,8 +106,8 @@ export function Admin() {
   );
 }
 
-function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
-  email: string; logout: () => Promise<void>; logoutBusy: boolean; logoutError: string; onExpired: () => void;
+function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: {
+  view: AdminView; email: string; logout: () => Promise<void>; logoutBusy: boolean; logoutError: string; onExpired: () => void;
 }) {
   const [files, setFiles] = useState<FileList>();
   const [usage, setUsage] = useState<Usage>();
@@ -126,6 +128,7 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
   const filesHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
+    if (view !== 'files') return;
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(page), q: search });
     setListError('');
@@ -148,7 +151,7 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
       else setListError(message(error));
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [page, search, revision, onExpired]);
+  }, [view, page, search, revision, onExpired]);
 
   useEffect(() => {
     if (!busy) return;
@@ -207,11 +210,16 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
   return (
     <main className="workspace">
       <div className="page-heading">
-        <div><h1>ファイル管理</h1><p className="muted">{email}</p></div>
+        <div><h1>{view === 'logs' ? 'アクセス履歴' : 'ファイル管理'}</h1><p className="muted">{email}</p></div>
         <button onClick={logout} disabled={logoutBusy}>ログアウト</button>
       </div>
       {logoutError && <p className="notice error" role="alert">{logoutError}</p>}
-      <div className="workspace-grid">
+      <nav className="workspace-nav" aria-label="管理画面">
+        <a href="#/" aria-current={view === 'files' ? 'page' : undefined}>ファイル管理</a>
+        <a href="#/logs" aria-current={view === 'logs' ? 'page' : undefined}>アクセス履歴</a>
+      </nav>
+      {view === 'logs' && <AccessLogs onExpired={onExpired} />}
+      <div className="workspace-grid" hidden={view !== 'files'}>
         <div className="stack">
           <section className="card" aria-labelledby="upload-heading">
             <h2 id="upload-heading">アップロード</h2>
@@ -275,7 +283,7 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
         </div>
         {shareFile && <ShareForm file={shareFile} key={shareFile.id} onExpired={onExpired} onClose={() => setShareFile(undefined)} />}
       </div>
-      {deleteTarget && <ConfirmAction title="ファイルを完全に削除しますか？" action="削除する"
+      {view === 'files' && deleteTarget && <ConfirmAction title="ファイルを完全に削除しますか？" action="削除する"
         onConfirm={() => deleteFile(deleteTarget)} onClose={() => setDeleteTarget(undefined)} onExpired={onExpired}>
         「{deleteTarget.name}」を削除すると、このファイルの共有リンクはすべて使えなくなります。
       </ConfirmAction>}

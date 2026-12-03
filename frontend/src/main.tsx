@@ -18,7 +18,7 @@ function render() {
       </header>
       {recipient
         ? <Recipient key={hash} token={hash.startsWith('#/s/') ? hash.slice(4) : undefined} />
-        : <Admin />}
+        : <Admin view={hash === '#/logs' ? 'logs' : 'files'} />}
     </>,
   );
 }

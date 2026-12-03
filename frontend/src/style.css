@@ -47,10 +47,14 @@ label { display: grid; gap: .35rem; font-weight: 650; }
 .topbar-label { color: #c2d9d7; font-size: .86rem; }
 .workspace { max-width: 76rem; margin: auto; padding: 2.5rem clamp(1rem, 4vw, 2rem) 3rem; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.workspace-grid[hidden] { display: none; }
 .workspace-grid:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
 .page-heading p { margin-top: .25rem; overflow-wrap: anywhere; }
 .page-heading button { flex-shrink: 0; }
+.workspace-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem 1.1rem; }
+.workspace-nav a { padding: .4rem .75rem; color: var(--accent-dark); border-radius: .5rem; }
+.workspace-nav a[aria-current=page] { background: #e1eeeb; font-weight: 650; text-decoration: none; }
 .centered { width: min(100% - 2rem, 31rem); margin: clamp(2rem, 10vh, 6rem) auto 3rem; }
 .card { background: white; border: 1px solid var(--line); border-radius: .85rem; padding: clamp(1.05rem, 3vw, 1.55rem); box-shadow: 0 2px 6px #142f3110; min-width: 0; }
 .card > :where(:not(:first-child)) { margin-top: 1rem; }
@@ -64,6 +68,13 @@ label { display: grid; gap: .35rem; font-weight: 650; }
 .form-row > * { flex: 1 1 0; }
 .search > button, .files button { white-space: nowrap; }
 .pagination { justify-content: center; }
+.log-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem; align-items: end; }
+.log-table-scroll { overflow-x: auto; }
+.log-table { width: 100%; min-width: 42rem; border-collapse: collapse; text-align: left; font-size: .9rem; }
+.log-table th, .log-table td { padding: .65rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.log-table th { background: #f2f7f6; white-space: nowrap; }
+.log-table time, .log-ip { white-space: nowrap; }
+.log-ip { font-family: ui-monospace, monospace; }
 .files, .history ul { padding: 0; margin-bottom: 0; list-style: none; }
 .files li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .files li > :first-child { flex: 1 1 9rem; min-width: 0; }

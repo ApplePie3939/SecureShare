@@ -329,9 +329,11 @@ paths:
           schema: { type: string, enum: [success, failure] }
         - name: from
           in: query
+          description: 開始時刻を含む。RFC 3339で小数秒は6桁まで。
           schema: { type: string, format: date-time }
         - name: to
           in: query
+          description: 終了時刻を含まない。RFC 3339で小数秒は6桁まで。
           schema: { type: string, format: date-time }
       responses:
         '200':
@@ -687,7 +689,7 @@ components:
         data: { $ref: '#/components/schemas/PublicShare' }
     AccessLog:
       type: object
-      required: [id, action, outcome, reason_code, ip_address, created_at]
+      required: [id, file_name, action, outcome, reason_code, ip_address, created_at]
       properties:
         id: { type: integer }
         file_name: { type: [string, 'null'] }

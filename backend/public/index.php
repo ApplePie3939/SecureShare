@@ -6,6 +6,7 @@ require __DIR__ . '/../src/bootstrap.php';
 require __DIR__ . '/../src/auth.php';
 require __DIR__ . '/../src/files.php';
 require __DIR__ . '/../src/shares.php';
+require __DIR__ . '/../src/logs.php';
 
 $requestId = bin2hex(random_bytes(12));
 header('X-Request-ID: ' . $requestId);
@@ -59,6 +60,10 @@ try {
         'GET /api/v1/files/:id/shares' => static fn () => jsonData(listShares((int) adminUser()['id'], $id)),
         'POST /api/v1/files/:id/shares' => static fn () => jsonData(createShare((int) adminUser()['id'], $id, jsonBody()), 201),
         'POST /api/v1/shares/:id/revoke' => static fn () => jsonData(revokeShare((int) adminUser()['id'], $id)),
+        'GET /api/v1/logs' => static function (): void {
+            adminUser();
+            accessLogList();
+        },
         'GET /api/v1/public/csrf' => static fn () => jsonData(['token' => csrfToken()]),
         'POST /api/v1/public/shares/resolve' => static fn () => jsonData(resolveShare(jsonBody())),
         'POST /api/v1/public/shares/unlock' => static fn () => jsonData(unlockShare(jsonBody())),
