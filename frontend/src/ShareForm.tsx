@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, data, message, post } from './api';
 import { date } from './format';
+import { ConfirmAction } from './ConfirmAction';
 
 type Share = {
   id: number;
@@ -18,7 +19,9 @@ export function ShareForm({ file, onClose, onExpired }: {
   file: { id: number; name: string }; onClose: () => void; onExpired: () => void;
 }) {
   const [shares, setShares] = useState<Share[]>();
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState<{ id: number; url: string }>();
+  const [revokeTarget, setRevokeTarget] = useState<Share>();
+  const [revokeNotice, setRevokeNotice] = useState('');
   const [error, setError] = useState('');
   const [historyError, setHistoryError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
@@ -58,8 +61,8 @@ export function ShareForm({ file, onClose, onExpired }: {
         download_limit: limit === '' ? null : Number(limit),
         password: password || null,
       });
-      const { data: created }: { data: Share & { share_url: string } } = await response.json();
-      setLink(created.share_url);
+      const { data: { share_url, token: _token, ...created } }: { data: Share & { share_url: string; token: string } } = await response.json();
+      setLink({ id: created.id, url: share_url });
       setShares((previous) => [created, ...(previous ?? [])]);
       const input = element.elements.namedItem('password');
       if (input instanceof HTMLInputElement) input.value = '';
@@ -72,14 +75,23 @@ export function ShareForm({ file, onClose, onExpired }: {
   }
 
   async function copy() {
+    if (!link) return;
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(link.url);
       setCopyStatus('リンクをコピーしました。');
     } catch {
       urlInput.current?.focus();
       urlInput.current?.select();
       setCopyStatus('選択したリンクをコピーしてください。');
     }
+  }
+
+  async function revoke(share: Share) {
+    const response = await post('/shares/' + share.id + '/revoke');
+    const { data: stopped }: { data: Share } = await response.json();
+    setShares((previous) => previous?.map((item) => item.id === stopped.id ? stopped : item));
+    setLink((previous) => previous?.id === stopped.id ? undefined : previous);
+    setRevokeNotice('共有リンクを停止しました。');
   }
 
   return (
@@ -103,7 +115,7 @@ export function ShareForm({ file, onClose, onExpired }: {
         <button className="primary" disabled={busy}>{busy ? 'リンクを作成中…' : '共有リンクを作成'}</button>
       </form>
       {link && <section className="issued">
-        <label>発行した共有リンク<input ref={urlInput} value={link} readOnly onClick={(event) => event.currentTarget.select()} /></label>
+        <label>発行した共有リンク<input ref={urlInput} value={link.url} readOnly onClick={(event) => event.currentTarget.select()} /></label>
         <button type="button" onClick={copy}>リンクをコピー</button>
         <p className="muted small">この画面を閉じる前にリンクをコピーしてください。</p>
         {copyStatus && <p className="notice success" role="status">{copyStatus}</p>}
@@ -111,13 +123,22 @@ export function ShareForm({ file, onClose, onExpired }: {
       {historyError && <p className="notice error" role="alert">{historyError}</p>}
       {shares && shares.length > 0 && <section className="history">
         <h3>発行済みの共有</h3>
+        {revokeNotice && <p className="notice success" role="status">{revokeNotice}</p>}
         <ul>{shares.map((share) => <li key={share.id}>
           <strong>{statuses[share.status]}</strong>
           <span>{date(share.expires_at)} まで</span>
           <span>{share.download_limit === null ? '無制限' : share.download_count + ' / ' + share.download_limit + '回'}
             {share.password_required ? ' · パスワード付き' : ''}</span>
+          {share.status === 'active' && <button type="button" className="danger" disabled={busy} onClick={() => {
+            setRevokeNotice('');
+            setRevokeTarget(share);
+          }}>共有を停止</button>}
         </li>)}</ul>
       </section>}
+      {revokeTarget && <ConfirmAction title="共有リンクを停止しますか？" action="停止する"
+        onConfirm={() => revoke(revokeTarget)} onClose={() => setRevokeTarget(undefined)} onExpired={onExpired}>
+        「{file.name}」のこの共有リンクは、停止すると使えなくなります。
+      </ConfirmAction>}
     </aside>
   );
 }

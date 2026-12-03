@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ApiError, data, message, post, request } from './api';
+import { ApiError, data, message, post, remove, request } from './api';
 import { bytes, date } from './format';
 import { ShareForm } from './ShareForm';
+import { ConfirmAction } from './ConfirmAction';
 
 type User = { email: string };
 type RecordFile = { id: number; name: string; size_bytes: number; extension: string; created_at: string };
@@ -110,6 +111,7 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
   const [usage, setUsage] = useState<Usage>();
   const [selected, setSelected] = useState<File>();
   const [shareFile, setShareFile] = useState<RecordFile>();
+  const [deleteTarget, setDeleteTarget] = useState<RecordFile>();
   const [page, setPage] = useState(1);
   const [term, setTerm] = useState('');
   const [search, setSearch] = useState('');
@@ -119,7 +121,9 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
   const [listError, setListError] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deleteNotice, setDeleteNotice] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const filesHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,6 +135,11 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
       data<Usage>('/files/usage', { signal: controller.signal }),
     ]).then(([list, storage]) => {
       if (controller.signal.aborted) return;
+      const lastPage = Math.max(1, list.meta.total_pages);
+      if (page > lastPage) {
+        setPage(lastPage);
+        return;
+      }
       setFiles(list);
       setUsage(storage);
     }).catch((error: unknown) => {
@@ -186,6 +195,15 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
     }
   }
 
+  async function deleteFile(file: RecordFile) {
+    await remove('/files/' + file.id);
+    setFiles((previous) => previous && { ...previous, data: previous.data.filter((item) => item.id !== file.id) });
+    setShareFile((previous) => previous?.id === file.id ? undefined : previous);
+    revise((value) => value + 1);
+    setDeleteNotice(file.name + 'を削除しました。');
+    requestAnimationFrame(() => filesHeading.current?.focus());
+  }
+
   return (
     <main className="workspace">
       <div className="page-heading">
@@ -220,7 +238,7 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
             </form>
           </section>
           <section className="card" aria-labelledby="files-heading">
-            <div className="section-heading"><h2 id="files-heading">ファイル一覧</h2>
+            <div className="section-heading"><h2 id="files-heading" ref={filesHeading} tabIndex={-1}>ファイル一覧</h2>
               {usage && <span className="muted small">{bytes(usage.used_bytes)} / {bytes(usage.limit_bytes)} 使用中</span>}
             </div>
             <form className="search" onSubmit={(event) => {
@@ -232,13 +250,20 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
                 maxLength={255} onChange={(event) => setTerm(event.target.value)} />
               <button>検索</button>
             </form>
+            {deleteNotice && <p className="notice success filename" role="status">{deleteNotice}</p>}
             {listError ? <div className="notice error" role="alert">{listError} <button onClick={() => revise((value) => value + 1)}>再試行</button></div>
               : loading && !files ? <p role="status">ファイルを読み込み中…</p>
                 : files?.data.length === 0 ? <p className="empty">{search ? '一致するファイルがありません。' : 'アップロード済みのファイルはありません。'}</p>
                   : <ul className="files" aria-busy={loading}>
                     {files?.data.map((file) => <li key={file.id}>
                       <div><strong className="filename">{file.name}</strong><div className="muted small">{bytes(file.size_bytes)} · {date(file.created_at)}</div></div>
-                      <button aria-label={file.name + 'の共有設定'} onClick={() => setShareFile(file)}>共有設定</button>
+                      <div className="action-buttons">
+                        <button aria-label={file.name + 'の共有設定'} onClick={() => setShareFile(file)}>共有設定</button>
+                        <button className="danger" aria-label={file.name + 'を削除'} onClick={() => {
+                          setDeleteNotice('');
+                          setDeleteTarget(file);
+                        }}>削除</button>
+                      </div>
                     </li>)}
                   </ul>}
             {files && files.meta.total_pages > 1 && <nav className="pagination" aria-label="ファイル一覧のページ">
@@ -250,6 +275,10 @@ function Workspace({ email, logout, logoutBusy, logoutError, onExpired }: {
         </div>
         {shareFile && <ShareForm file={shareFile} key={shareFile.id} onExpired={onExpired} onClose={() => setShareFile(undefined)} />}
       </div>
+      {deleteTarget && <ConfirmAction title="ファイルを完全に削除しますか？" action="削除する"
+        onConfirm={() => deleteFile(deleteTarget)} onClose={() => setDeleteTarget(undefined)} onExpired={onExpired}>
+        「{deleteTarget.name}」を削除すると、このファイルの共有リンクはすべて使えなくなります。
+      </ConfirmAction>}
     </main>
   );
 }

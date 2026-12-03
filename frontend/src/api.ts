@@ -19,14 +19,22 @@ export async function data<T>(path: string, options?: RequestInit): Promise<T> {
   return (await (await request(path, options)).json()).data;
 }
 
-export async function post(path: string, body?: Record<string, unknown> | FormData, context?: string) {
+async function mutate(method: 'POST' | 'DELETE', path: string, body?: Record<string, unknown> | FormData, context?: string) {
   const publicRoute = path.startsWith('/public/');
   const csrf = await data<{ token: string }>(publicRoute ? '/public/csrf' : '/csrf');
   const headers = new Headers({ 'X-CSRF-Token': csrf.token });
   if (context) headers.set('X-Share-Context', context);
-  if (body instanceof FormData) return request(path, { method: 'POST', headers, body });
+  if (body instanceof FormData) return request(path, { method, headers, body });
   if (body) headers.set('Content-Type', 'application/json');
-  return request(path, { method: 'POST', headers, body: body && JSON.stringify(body) });
+  return request(path, { method, headers, body: body && JSON.stringify(body) });
+}
+
+export function post(path: string, body?: Record<string, unknown> | FormData, context?: string) {
+  return mutate('POST', path, body, context);
+}
+
+export function remove(path: string) {
+  return mutate('DELETE', path);
 }
 
 export function message(error: unknown): string {
