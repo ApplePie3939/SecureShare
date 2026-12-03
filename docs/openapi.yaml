@@ -251,6 +251,8 @@ paths:
         - $ref: '#/components/parameters/FileId'
       responses:
         '204': { description: 完全削除完了 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: 削除処理の整合性エラー
@@ -303,10 +305,12 @@ paths:
         - $ref: '#/components/parameters/ShareId'
       responses:
         '200':
-          description: 停止済み共有
+          description: 停止済み共有。既に停止されている場合も同じ状態を返す。
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ShareResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /logs:
     get:

@@ -26,10 +26,12 @@ try {
         jsonData(['status' => 'ok']);
         return;
     }
-    $fileId = null;
-    if (is_string($path) && preg_match('~\A/api/v1/files/([1-9][0-9]*)/shares\z~', $path, $match)) {
-        $fileId = filter_var($match[1], FILTER_VALIDATE_INT) ?: null;
-        $path = $fileId === null ? $path : '/api/v1/files/:id/shares';
+    $id = null;
+    if (is_string($path) && preg_match('~\A(/api/v1/(?:files|shares))/([1-9][0-9]*)(/shares|/revoke)?\z~', $path, $match)) {
+        $id = filter_var($match[2], FILTER_VALIDATE_INT) ?: null;
+        if ($id !== null) {
+            $path = $match[1] . '/:id' . ($match[3] ?? '');
+        }
     }
     $route = "$method $path";
     $actions = [
@@ -50,19 +52,24 @@ try {
             $used = storageUsed(db(), (int) adminUser()['id']);
             jsonData(['used_bytes' => $used, 'limit_bytes' => STORAGE_LIMIT, 'remaining_bytes' => STORAGE_LIMIT - $used]);
         },
-        'GET /api/v1/files/:id/shares' => static fn () => jsonData(listShares((int) adminUser()['id'], $fileId)),
-        'POST /api/v1/files/:id/shares' => static fn () => jsonData(createShare((int) adminUser()['id'], $fileId, jsonBody()), 201),
+        'DELETE /api/v1/files/:id' => static function () use ($id): void {
+            deleteFile((int) adminUser()['id'], $id);
+            http_response_code(204);
+        },
+        'GET /api/v1/files/:id/shares' => static fn () => jsonData(listShares((int) adminUser()['id'], $id)),
+        'POST /api/v1/files/:id/shares' => static fn () => jsonData(createShare((int) adminUser()['id'], $id, jsonBody()), 201),
+        'POST /api/v1/shares/:id/revoke' => static fn () => jsonData(revokeShare((int) adminUser()['id'], $id)),
         'GET /api/v1/public/csrf' => static fn () => jsonData(['token' => csrfToken()]),
         'POST /api/v1/public/shares/resolve' => static fn () => jsonData(resolveShare(jsonBody())),
         'POST /api/v1/public/shares/unlock' => static fn () => jsonData(unlockShare(jsonBody())),
         'GET /api/v1/public/shares/current' => static fn () => jsonData(currentShare()),
         'GET /api/v1/public/shares/download' => static fn () => downloadShare(),
     ];
-    if (!isset($actions[$route])) {
+    if (!isset($actions[$route]) || ($id === null && str_contains($route, '/:id'))) {
         throw new ApiError(404, 'NOT_FOUND', 'ページが見つかりません。');
     }
     startSession(str_starts_with($path, '/api/v1/public/') ? 'public' : 'admin');
-    if ($method === 'POST') {
+    if ($method === 'POST' || $method === 'DELETE') {
         checkCsrf();
     }
     $actions[$route]();

@@ -6,6 +6,7 @@
 - ホストNode.js: Vite開発サーバ。`/api`はApacheコンテナへproxyする。
 - ComposerはPHPコンテナ内で実行し、`composer.lock`をGit管理する。
 - DB、storage、backupは名前付きvolumeまたはbind mountへ保存する。
+- ファイル削除の隔離先（`TRASH_PATH`）は保存先と同じファイルシステムに置く。ローカルでは最初の削除時に`storage/.trash`が作られる。
 
 ## 2. 本番ディレクトリ
 
@@ -96,8 +97,10 @@ DB migrationは前方互換のadditive changeを先に適用する。破壊的mi
 
 ## 7. 定期保守
 
-- 日次: `bin/logs prune --days=180`、`bin/storage clean-trash --older-than=24h`。
+- 日次: `bin/logs prune --days=180`、`php bin/storage.php clean-trash --older-than=24h`。隔離ファイルの清掃はPHPと同じストレージ権限で実行する。ファイルのDB行が残っている場合は復旧に使えるよう隔離ファイルを保持する。
 - 週次: backup作成、storage整合性のsample検査。
 - 月次: Composer/npmの脆弱性確認、依存更新候補の確認。
 - 公開後: 5xx増加、ディスク残量、DB接続失敗、backup失敗をログで確認する。
+
+削除時に `file_delete_commit_unknown` または `file_delete_restore_failed` が記録された場合は、ログの `file_id` でDBを確認する。ファイル行が残り、保存先の実体がなく、隔離先の実体がDBのSHA-256と一致する場合は、サービスを止めてから隔離先の実体を元に戻す。DB行が消えている場合は隔離領域の定期清掃で回収する。
 

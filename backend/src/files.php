@@ -216,3 +216,65 @@ function storageUsed(PDO $db, int $owner): int
 {
     return (int) query($db, 'SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE owner_id = ?', [$owner])->fetchColumn();
 }
+
+function storageAndTrashDirectories(): array
+{
+    $storage = privateDirectory(env('STORAGE_PATH'));
+    $trashPath = env('TRASH_PATH');
+    if (!is_dir($trashPath)) {
+        @mkdir($trashPath, 0700);
+    }
+    $trash = privateDirectory($trashPath);
+    $storageDevice = @stat($storage);
+    $trashDevice = @stat($trash);
+    if ($storage === $trash || $storageDevice === false || $trashDevice === false || $storageDevice['dev'] !== $trashDevice['dev']) {
+        throw new RuntimeException('Trash and storage must be distinct directories on the same filesystem');
+    }
+    return [$storage, $trash];
+}
+
+function deleteFile(int $owner, int $fileId): void
+{
+    $db = db();
+    $quarantined = false;
+    $committing = false;
+    $db->beginTransaction();
+    try {
+        $key = query($db, 'SELECT storage_key FROM files WHERE id = ? AND owner_id = ? FOR UPDATE',
+            [$fileId, $owner])->fetchColumn();
+        if ($key === false) {
+            throw new ApiError(404, 'NOT_FOUND', 'ファイルが見つかりません。');
+        }
+        [$storage, $trash] = storageAndTrashDirectories();
+        $source = $storage . DIRECTORY_SEPARATOR . $key;
+        $destination = $trash . DIRECTORY_SEPARATOR . $key;
+        if (!is_file($source) || is_link($source)
+            || file_exists($destination) || is_link($destination) || !@rename($source, $destination)) {
+            throw new ApiError(409, 'FILE_DELETE_CONFLICT', '保存ファイルを削除できませんでした。');
+        }
+        $quarantined = true;
+        query($db, 'DELETE FROM files WHERE id = ? AND owner_id = ?', [$fileId, $owner]);
+        $committing = true;
+        $db->commit();
+    } catch (Throwable $error) {
+        $canRollback = $db->inTransaction();
+        try {
+            if ($quarantined) {
+                if ($committing) {
+                    // Keep the isolated file when the database outcome is unknown.
+                    error_log(json_encode(['event' => 'file_delete_commit_unknown', 'file_id' => $fileId]));
+                } elseif (!@rename($destination, $source)) {
+                    error_log(json_encode(['event' => 'file_delete_restore_failed', 'file_id' => $fileId]));
+                }
+            }
+        } finally {
+            if ($canRollback) {
+                $db->rollBack();
+            }
+        }
+        throw $error;
+    }
+    if (!@unlink($destination)) {
+        error_log(json_encode(['event' => 'file_delete_cleanup_failed', 'file_id' => $fileId]));
+    }
+}

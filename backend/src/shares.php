@@ -26,17 +26,19 @@ function sharePayload(array $share): array
     ];
 }
 
-function assertOwnedFile(int $owner, int $fileId): void
+function assertOwnedFile(PDO $db, int $owner, int $fileId, bool $lock = false): void
 {
-    if (query(db(), 'SELECT 1 FROM files WHERE id = ? AND owner_id = ?', [$fileId, $owner])->fetchColumn() === false) {
+    $sql = 'SELECT 1 FROM files WHERE id = ? AND owner_id = ?' . ($lock ? ' FOR SHARE' : '');
+    if (query($db, $sql, [$fileId, $owner])->fetchColumn() === false) {
         throw new ApiError(404, 'NOT_FOUND', 'ファイルが見つかりません。');
     }
 }
 
 function listShares(int $owner, int $fileId): array
 {
-    assertOwnedFile($owner, $fileId);
-    $rows = query(db(), 'SELECT * FROM shares WHERE file_id = ? AND created_by = ? ORDER BY id DESC',
+    $db = db();
+    assertOwnedFile($db, $owner, $fileId);
+    $rows = query($db, 'SELECT * FROM shares WHERE file_id = ? AND created_by = ? ORDER BY id DESC',
         [$fileId, $owner])->fetchAll();
     return array_map('sharePayload', $rows);
 }
@@ -52,20 +54,47 @@ function createShare(int $owner, int $fileId, array $body): array
             || utf8Length($password) < 8 || utf8Length($password) > 128))) {
         badInput();
     }
-    assertOwnedFile($owner, $fileId);
     $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     $expiration = (new DateTimeImmutable())->modify("+$days days")->format('Y-m-d H:i:s.u');
     $db = db();
-    query($db, 'INSERT INTO shares (file_id, created_by, token_hash, password_hash, expires_at, download_limit, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))',
-        [$fileId, $owner, hash('sha256', $token, true), $password === null ? null : passwordDigest($password), $expiration, $limit]);
-    $share = query($db, 'SELECT * FROM shares WHERE id = ?', [(int) $db->lastInsertId()])->fetch();
+    $passwordHash = $password === null ? null : passwordDigest($password);
+    $share = transaction($db, static function () use ($db, $owner, $fileId, $token, $passwordHash, $expiration, $limit): array {
+        assertOwnedFile($db, $owner, $fileId, true);
+        query($db, 'INSERT INTO shares (file_id, created_by, token_hash, password_hash, expires_at, download_limit, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))',
+            [$fileId, $owner, hash('sha256', $token, true), $passwordHash, $expiration, $limit]);
+        return query($db, 'SELECT * FROM shares WHERE id = ?', [(int) $db->lastInsertId()])->fetch();
+    });
     return [...sharePayload($share), 'token' => $token, 'share_url' => env('APP_URL') . '/#/s/' . $token];
+}
+
+function revokeShare(int $owner, int $shareId): array
+{
+    $db = db();
+    return transaction($db, static function () use ($db, $owner, $shareId): array {
+        $share = query($db, 'SELECT s.* FROM shares s JOIN files f ON f.id = s.file_id
+            WHERE s.id = ? AND s.created_by = ? AND f.owner_id = ? FOR UPDATE OF s', [$shareId, $owner, $owner])->fetch();
+        if ($share === false) {
+            throw new ApiError(404, 'NOT_FOUND', '共有が見つかりません。');
+        }
+        if ($share['revoked_at'] === null) {
+            query($db, 'UPDATE shares SET revoked_at = UTC_TIMESTAMP(6), updated_at = UTC_TIMESTAMP(6) WHERE id = ?', [$shareId]);
+            $share = query($db, 'SELECT * FROM shares WHERE id = ?', [$shareId])->fetch();
+        }
+        return sharePayload($share);
+    });
 }
 
 function findPublicShare(PDO $db, string $field, string|int $value, bool $lock = false): ?array
 {
     $column = $field === 'token' ? 'token_hash' : 'id';
+    if ($lock) {
+        // Lock the file before the share, in the same order as deletion and its cascade.
+        $fileId = query($db, "SELECT file_id FROM shares WHERE $column = ?", [$value])->fetchColumn();
+        if ($fileId === false || query($db, 'SELECT id FROM files WHERE id = ? FOR SHARE', [(int) $fileId])->fetchColumn() === false) {
+            return null;
+        }
+    }
     $row = query($db, "SELECT s.*, f.original_name, f.mime_type, f.size_bytes, f.previewable, f.storage_key
         FROM shares s JOIN files f ON f.id = s.file_id WHERE s.$column = ?" . ($lock ? ' FOR UPDATE OF s' : ''),
         [$value])->fetch();
@@ -112,14 +141,16 @@ function resolveShare(array $body): array
     $token = $body['token'] ?? null;
     unset($_SESSION['share_id'], $_SESSION['unlocked'], $_SESSION['last_used'], $_SESSION['grant_tag']);
     $db = db();
-    $share = is_string($token) && preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token)
-        ? findPublicShare($db, 'token', hash('sha256', $token, true)) : null;
-    $reason = $share === null ? 'NOT_FOUND' : shareReason($share);
-    if ($reason !== null) {
-        accessEvent($db, $share, 'resolve', $reason);
-        throw publicUnavailable($share === null ? 404 : 410);
+    $share = transaction($db, static function () use ($db, $token): array|ApiError {
+        $share = is_string($token) && preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token)
+            ? findPublicShare($db, 'token', hash('sha256', $token, true), true) : null;
+        $reason = $share === null ? 'NOT_FOUND' : shareReason($share);
+        accessEvent($db, $share, 'resolve', $reason ?? 'OK');
+        return $reason === null ? $share : publicUnavailable($share === null ? 404 : 410);
+    });
+    if ($share instanceof ApiError) {
+        throw $share;
     }
-    accessEvent($db, $share, 'resolve');
     $unlocked = $share['password_hash'] === null;
     rotateSession([
         'share_id' => (int) $share['id'], 'unlocked' => $unlocked, 'last_used' => time(),

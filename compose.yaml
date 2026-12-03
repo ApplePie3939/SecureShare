@@ -24,6 +24,7 @@ services:
       DB_USERNAME: secureshare
       DB_PASSWORD: local-secureshare
       STORAGE_PATH: /var/lib/secureshare/storage
+      TRASH_PATH: /var/lib/secureshare/storage/.trash
       SESSION_PATH: /var/lib/secureshare/sessions
     ports:
       - "127.0.0.1:8080:80"
