@@ -83,6 +83,11 @@ label { display: grid; gap: .35rem; font-weight: 650; }
 .details { display: grid; gap: .45rem; font-size: .95rem; }
 .details div { display: grid; grid-template-columns: 6rem 1fr; gap: .5rem; }
 .details dt { color: var(--muted); }
+.recipient-actions { display: grid; gap: .65rem; }
+.file-preview { padding: .8rem; border: 1px solid var(--line); border-radius: .6rem; }
+.file-preview img { display: block; max-width: 100%; max-height: 26rem; object-fit: contain; margin-inline: auto; }
+.file-preview pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-preview a { color: var(--accent-dark); }
 .notice { border-radius: .5rem; padding: .7rem .85rem; font-size: .9rem; overflow-wrap: anywhere; }
 .error { background: #fff0ed; color: #8c2f25; }
 .success { background: #e5f4ed; color: #175748; }

@@ -421,17 +421,25 @@ paths:
       security: [{ publicSession: [] }]
       responses:
         '200':
-          description: inline 配信。対応 MIME は image/jpeg, image/png, image/webp, application/pdf, text/plain。
+          description: inline 配信。ダウンロード回数は消費しない。回数上限に達した共有は拒否する。
           headers:
             Content-Disposition: { schema: { type: string } }
             Content-Length: { schema: { type: integer } }
           content:
-            application/octet-stream:
+            image/jpeg:
               schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/plain:
+              schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/PublicUnavailable' }
         '415':
-          description: プレビュー非対応
+          description: プレビュー非対応（PREVIEW_UNSUPPORTED）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

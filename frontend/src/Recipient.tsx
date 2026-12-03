@@ -6,6 +6,8 @@ import { bytes, date } from './format';
 type PublicShare = {
   file_name: string;
   size_bytes: number;
+  mime_type: string;
+  previewable: boolean;
   unlocked: boolean;
   expires_at: string;
   download_limit: number | null;
@@ -22,12 +24,28 @@ async function readShare(response: Response): Promise<PublicShare> {
   return (await response.json()).data;
 }
 
+function MediaPreview({ file, name }: { file: Blob; name: string }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  if (!url) return null;
+  if (file.type === 'application/pdf') {
+    return <a href={url} target="_blank" rel="noopener noreferrer">PDFを別タブで開く</a>;
+  }
+  return <img src={url} alt={name} />;
+}
+
 export function Recipient({ token }: { token?: string }) {
   const [share, setShare] = useState<PublicShare>();
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'unlock' | 'preview' | 'download'>();
   const [error, setError] = useState('');
   const [fatal, setFatal] = useState(false);
+  const [preview, setPreview] = useState<string | Blob>();
   const [downloaded, setDownloaded] = useState(false);
 
   useEffect(() => {
@@ -65,7 +83,7 @@ export function Recipient({ token }: { token?: string }) {
     if (busy) return;
     const input = event.currentTarget;
     const password = new FormData(input).get('password');
-    setBusy(true);
+    setBusy('unlock');
     setError('');
     try {
       const tag = sessionStorage.getItem(contextKey);
@@ -75,7 +93,7 @@ export function Recipient({ token }: { token?: string }) {
     } catch (failure) {
       report(failure);
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   }
 
@@ -88,9 +106,26 @@ export function Recipient({ token }: { token?: string }) {
     }
   }
 
+  async function showPreview() {
+    if (!share || busy) return;
+    setBusy('preview');
+    setError('');
+    setPreview(undefined);
+    try {
+      const tag = sessionStorage.getItem(contextKey);
+      if (!tag) throw new ApiError(401, 'UNAUTHORIZED', missing);
+      const response = await request(paths + 'preview', { headers: { 'X-Share-Context': tag } });
+      setPreview(share.mime_type === 'text/plain' ? await response.text() : await response.blob());
+    } catch (failure) {
+      report(failure);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
   async function download() {
     if (!share || busy) return;
-    setBusy(true);
+    setBusy('download');
     setError('');
     try {
       const tag = sessionStorage.getItem(contextKey);
@@ -103,11 +138,15 @@ export function Recipient({ token }: { token?: string }) {
       save.click();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       setDownloaded(true);
-      if (share.download_limit !== null) setShare({ ...share, download_count: share.download_count + 1 });
+      if (share.download_limit !== null) {
+        const count = share.download_count + 1;
+        setShare({ ...share, download_count: count });
+        if (count >= share.download_limit) setPreview(undefined);
+      }
     } catch (failure) {
       report(failure);
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   }
 
@@ -128,12 +167,26 @@ export function Recipient({ token }: { token?: string }) {
             <div><dt>残り回数</dt><dd>{remaining === null ? '無制限' : remaining + '回'}</dd></div>
           </dl>
           {share.unlocked
-            ? <button className="primary download" onClick={download} disabled={busy || remaining === 0}>
-              {busy ? 'ダウンロード中…' : 'ダウンロード'}
-            </button>
+            ? <>
+              <div className="recipient-actions">
+                {share.previewable
+                  ? <button onClick={showPreview} disabled={Boolean(busy) || remaining === 0}>
+                    {busy === 'preview' ? 'プレビューを読み込み中…' : 'プレビュー'}
+                  </button>
+                  : <p className="muted small">プレビュー非対応</p>}
+                <button className="primary download" onClick={download} disabled={Boolean(busy) || remaining === 0}>
+                  {busy === 'download' ? 'ダウンロード中…' : 'ダウンロード'}
+                </button>
+              </div>
+              {preview !== undefined && <section className="file-preview" aria-label="ファイルのプレビュー">
+                {typeof preview === 'string'
+                  ? <pre tabIndex={0}>{preview}</pre>
+                  : <MediaPreview file={preview} name={share.file_name} />}
+              </section>}
+            </>
             : <form onSubmit={unlock} className="form">
               <label>共有パスワード<input name="password" type="password" required maxLength={256} /></label>
-              <button className="primary" disabled={busy}>{busy ? '確認中…' : '解除する'}</button>
+              <button className="primary" disabled={Boolean(busy)}>{busy ? '確認中…' : '解除する'}</button>
             </form>}
           {downloaded && <p className="notice success" role="status">ダウンロードを開始しました。</p>}
         </>}

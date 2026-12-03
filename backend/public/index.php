@@ -63,7 +63,8 @@ try {
         'POST /api/v1/public/shares/resolve' => static fn () => jsonData(resolveShare(jsonBody())),
         'POST /api/v1/public/shares/unlock' => static fn () => jsonData(unlockShare(jsonBody())),
         'GET /api/v1/public/shares/current' => static fn () => jsonData(currentShare()),
-        'GET /api/v1/public/shares/download' => static fn () => downloadShare(),
+        'GET /api/v1/public/shares/preview' => static fn () => streamSharedFile('preview'),
+        'GET /api/v1/public/shares/download' => static fn () => streamSharedFile('download'),
     ];
     if (!isset($actions[$route]) || ($id === null && str_contains($route, '/:id'))) {
         throw new ApiError(404, 'NOT_FOUND', 'ページが見つかりません。');

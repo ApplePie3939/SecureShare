@@ -119,6 +119,13 @@ function publicUnavailable(int $status = 410): ApiError
     return new ApiError($status, 'PUBLIC_UNAVAILABLE', 'この共有リンクは利用できません。送信者にリンクの再発行をご依頼ください。');
 }
 
+function isPublicPreviewable(array $share): bool
+{
+    return (bool) $share['previewable'] && in_array($share['mime_type'], [
+        'image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain',
+    ], true);
+}
+
 function publicMetadata(array $share, bool $unlocked): array
 {
     $settings = sharePayload($share);
@@ -127,7 +134,7 @@ function publicMetadata(array $share, bool $unlocked): array
         'file_name' => $share['original_name'],
         'size_bytes' => (int) $share['size_bytes'],
         'mime_type' => $share['mime_type'],
-        'previewable' => (bool) $share['previewable'],
+        'previewable' => isPublicPreviewable($share),
         'password_required' => $settings['password_required'],
         'unlocked' => $unlocked,
         'expires_at' => $settings['expires_at'],
@@ -217,38 +224,47 @@ function unlockShare(array $body): array
     return publicMetadata($result, true);
 }
 
-function downloadShare(): void
+function streamSharedFile(string $action): void
 {
     $db = db();
     if (!hasPublicContext()) {
-        accessEvent($db, null, 'download', 'NO_GRANT');
+        accessEvent($db, null, $action, 'NO_GRANT');
         unauthorized();
     }
+    $preview = $action === 'preview';
     $stream = null;
     try {
-        $result = transaction($db, static function () use ($db, &$stream): array|ApiError {
+        $result = transaction($db, static function () use ($db, $action, $preview, &$stream): array|ApiError {
             $share = findPublicShare($db, 'id', $_SESSION['share_id'], true);
             $reason = $share === null ? 'NOT_FOUND' : shareReason($share);
             if ($reason !== null) {
-                accessEvent($db, $share, 'download', $reason);
+                accessEvent($db, $share, $action, $reason);
                 return publicUnavailable();
             }
             if (!$_SESSION['unlocked']) {
-                accessEvent($db, $share, 'download', 'PASSWORD_REQUIRED');
+                accessEvent($db, $share, $action, 'PASSWORD_REQUIRED');
                 return new ApiError(401, 'PASSWORD_REQUIRED', '共有パスワードが必要です。');
             }
-            $location = privateDirectory(env('STORAGE_PATH')) . DIRECTORY_SEPARATOR . $share['storage_key'];
-            $stream = @fopen($location, 'rb');
+            if ($preview && !isPublicPreviewable($share)) {
+                accessEvent($db, $share, $action, 'PREVIEW_UNSUPPORTED');
+                return new ApiError(415, 'PREVIEW_UNSUPPORTED', 'このファイルはプレビュー非対応です。');
+            }
+            try {
+                $location = privateDirectory(env('STORAGE_PATH')) . DIRECTORY_SEPARATOR . $share['storage_key'];
+                $stream = @fopen($location, 'rb');
+            } catch (RuntimeException) {
+                $stream = false;
+            }
             $stat = $stream === false ? false : fstat($stream);
             if ($stat === false || ($stat['mode'] & 0170000) !== 0100000 || $stat['size'] !== (int) $share['size_bytes']) {
-                accessEvent($db, $share, 'download', 'STORAGE_ERROR');
+                accessEvent($db, $share, $action, 'STORAGE_ERROR');
                 return new ApiError(500, 'STORAGE_ERROR', 'ファイルを読み込めませんでした。');
             }
-            if ($share['download_limit'] !== null) {
+            if (!$preview && $share['download_limit'] !== null) {
                 query($db, 'UPDATE shares SET download_count = download_count + 1, updated_at = UTC_TIMESTAMP(6) WHERE id = ?',
                     [(int) $share['id']]);
             }
-            accessEvent($db, $share, 'download');
+            accessEvent($db, $share, $action);
             return $share;
         });
         if ($result instanceof ApiError) {
@@ -257,10 +273,12 @@ function downloadShare(): void
         $_SESSION['last_used'] = time();
         session_write_close();
         $name = rawurlencode($result['original_name']);
+        $mime = $result['mime_type'];
+        $disposition = $preview ? 'inline' : 'attachment';
         header('Cache-Control: private, no-store');
-        header('Content-Type: ' . $result['mime_type']);
+        header('Content-Type: ' . ($preview && $mime === 'text/plain' ? 'text/plain; charset=UTF-8' : $mime));
         header('Content-Length: ' . $result['size_bytes']);
-        header('Content-Disposition: attachment; filename="download"; filename*=UTF-8\'\'' . $name);
+        header("Content-Disposition: $disposition; filename=\"download\"; filename*=UTF-8''" . $name);
         fpassthru($stream);
     } finally {
         if (is_resource($stream)) {
