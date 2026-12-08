@@ -62,7 +62,7 @@ erDiagram
 |---|---|---|
 | id | BIGINT UNSIGNED | PK |
 | user_id | BIGINT UNSIGNED | FK users ON DELETE CASCADE、INDEX |
-| code_hash | VARCHAR(255) | NOT NULL |
+| code_hash | BINARY(32) | NOT NULL、正規化したコードのSHA-256、ユーザー単位でUNIQUE |
 | used_at | DATETIME(6) | NULL |
 | created_at | DATETIME(6) | NOT NULL |
 
@@ -133,7 +133,7 @@ erDiagram
 ## 4. トランザクション境界
 
 - アップロード: user lock、容量再計算、実体確定、files insertを一単位とし、失敗時は実体を補償削除する。
-- 復旧コード: 対象行 lock、hash 検証、`used_at` 更新を一単位とする。
+- 復旧コード: ユーザー行をロックし、ログインでは対象コードの検証と `used_at` 更新を同じトランザクションで行う。発行ではTOTPの使用記録、旧コードの削除、新コードの保存をまとめて行う。
 - ダウンロード: share lock、状態検証、回数更新、履歴 insertを一単位とする。
 - 共有停止: share lock、`revoked_at` 更新を一単位とする。
 - ファイル削除: file行を排他ロックし、隔離とDB削除を行う。共有の発行・公開操作は先にfile行を共有ロックし、公開操作で必要なshare行のロックを後から取得する。

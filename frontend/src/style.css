@@ -94,6 +94,10 @@ label { display: grid; gap: .35rem; font-weight: 650; }
 .details { display: grid; gap: .45rem; font-size: .95rem; }
 .details div { display: grid; grid-template-columns: 6rem 1fr; gap: .5rem; }
 .details dt { color: var(--muted); }
+.recovery-settings { max-width: 38rem; }
+.recovery-details div { grid-template-columns: 8rem 1fr; }
+.recovery-codes { margin: 0; padding-inline-start: 1.7rem; max-width: 100%; }
+.recovery-codes code { overflow-wrap: anywhere; }
 .recipient-actions { display: grid; gap: .65rem; }
 .file-preview { padding: .8rem; border: 1px solid var(--line); border-radius: .6rem; }
 .file-preview img { display: block; max-width: 100%; max-height: 26rem; object-fit: contain; margin-inline: auto; }

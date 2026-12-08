@@ -5,21 +5,31 @@ import { bytes, date } from './format';
 import { ShareForm } from './ShareForm';
 import { ConfirmAction } from './ConfirmAction';
 import { AccessLogs } from './AccessLogs';
+import { AccountSettings } from './AccountSettings';
 
 type User = { email: string };
 type RecordFile = { id: number; name: string; size_bytes: number; extension: string; created_at: string };
 type FileList = { data: RecordFile[]; meta: { total_pages: number } };
 type Usage = { used_bytes: number; limit_bytes: number };
 type State = 'loading' | 'guest' | 'mfa_pending' | 'authenticated' | 'unreachable';
-type AdminView = 'files' | 'logs';
+type AdminView = 'files' | 'logs' | 'settings';
+const viewTitles = { files: 'ファイル管理', logs: 'アクセス履歴', settings: 'アカウント・認証設定' };
 
 export function Admin({ view }: { view: AdminView }) {
   const [state, setState] = useState<State>('loading');
   const [user, setUser] = useState<User>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [mfaDeadline, setMfaDeadline] = useState(0);
+  const mfaInput = useRef<HTMLInputElement>(null);
   const onExpired = useCallback(() => {
+    setUser(undefined);
     setError('セッションの有効期限が切れました。再度ログインしてください。');
+    setState('guest');
+  }, []);
+  const expireMfa = useCallback(() => {
+    setError('認証の有効期限が切れました。再度ログインしてください。');
     setState('guest');
   }, []);
 
@@ -37,6 +47,12 @@ export function Admin({ view }: { view: AdminView }) {
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (state !== 'mfa_pending') return;
+    const timer = window.setTimeout(expireMfa, Math.max(0, mfaDeadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [state, mfaDeadline, expireMfa]);
+  useEffect(() => { mfaInput.current?.focus(); }, [state, useRecovery]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,16 +62,23 @@ export function Admin({ view }: { view: AdminView }) {
     try {
       if (state === 'guest') {
         await post('/auth/login', { email: form.get('email'), password: form.get('password') });
+        setUseRecovery(false);
+        setMfaDeadline(Date.now() + 5 * 60 * 1000);
         setState('mfa_pending');
       } else {
-        await post('/auth/mfa/totp', { code: form.get('code') });
+        await post(useRecovery ? '/auth/mfa/recovery' : '/auth/mfa/totp', { code: form.get('code') });
         await refresh();
       }
     } catch (error) {
-      setError(error instanceof ApiError && error.status === 401
-        ? state === 'guest' ? 'メールアドレスとパスワードを確認してください。'
-          : '認証コードを確認してください。時間切れの場合はログインに戻ってください。'
-        : message(error));
+      if (state === 'mfa_pending' &&
+          (Date.now() >= mfaDeadline || (error instanceof ApiError && error.code === 'MFA_SESSION_EXPIRED'))) {
+        expireMfa();
+      } else if (error instanceof ApiError && error.status === 401) {
+        setError(state === 'guest' ? 'メールアドレスとパスワードを確認してください。'
+          : useRecovery ? '復旧コードを確認してください。' : '認証コードを確認してください。');
+      } else {
+        setError(message(error));
+      }
     } finally {
       setBusy(false);
     }
@@ -83,22 +106,33 @@ export function Admin({ view }: { view: AdminView }) {
   return (
     <main className="centered">
       <section className="card account" aria-labelledby="account-heading">
-        <h1 id="account-heading">{state === 'mfa_pending' ? '認証コードの確認' : '管理者ログイン'}</h1>
+        <h1 id="account-heading">{state === 'mfa_pending'
+          ? useRecovery ? '復旧コードの確認' : '認証コードの確認'
+          : '管理者ログイン'}</h1>
         {error && <p className="notice error" role="alert">{error}</p>}
         {state === 'loading' && <p role="status">接続中…</p>}
         {state === 'unreachable' && <button className="primary" onClick={() => { setError(''); void refresh(); }}>再試行</button>}
         {(state === 'guest' || state === 'mfa_pending') && (
-          <form key={state} onSubmit={submit} className="form">
+          <form key={state + String(useRecovery)} onSubmit={submit} className="form">
             {state === 'guest' ? <>
               <label>メールアドレス<input name="email" type="email" autoComplete="username" required /></label>
               <label>パスワード<input name="password" type="password" autoComplete="current-password" required /></label>
+            </> : useRecovery ? <>
+              <p className="muted">保存した未使用の復旧コードを1個入力してください。</p>
+              <label>復旧コード<input ref={mfaInput} name="code" autoComplete="off"
+                autoCapitalize="characters" spellCheck={false} maxLength={32} required /></label>
             </> : <>
               <p className="muted">認証アプリに表示される6桁のコードを入力してください。</p>
-              <label>認証コード<input name="code" inputMode="numeric" autoComplete="one-time-code"
+              <label>認証コード<input ref={mfaInput} name="code" inputMode="numeric" autoComplete="one-time-code"
                 pattern="[0-9]{6}" maxLength={6} required /></label>
             </>}
             <button className="primary" disabled={busy}>{state === 'guest' ? 'ログイン' : '認証する'}</button>
-            {state === 'mfa_pending' && <button type="button" disabled={busy} onClick={logout}>ログインに戻る</button>}
+            {state === 'mfa_pending' && <div className="action-buttons">
+              <button type="button" disabled={busy} onClick={() => { setUseRecovery(!useRecovery); setError(''); }}>
+                {useRecovery ? '認証アプリを使う' : '復旧コードを使う'}
+              </button>
+              <button type="button" disabled={busy} onClick={logout}>ログインに戻る</button>
+            </div>}
           </form>
         )}
       </section>
@@ -210,15 +244,17 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
   return (
     <main className="workspace">
       <div className="page-heading">
-        <div><h1>{view === 'logs' ? 'アクセス履歴' : 'ファイル管理'}</h1><p className="muted">{email}</p></div>
+        <div><h1>{viewTitles[view]}</h1><p className="muted">{email}</p></div>
         <button onClick={logout} disabled={logoutBusy}>ログアウト</button>
       </div>
       {logoutError && <p className="notice error" role="alert">{logoutError}</p>}
       <nav className="workspace-nav" aria-label="管理画面">
         <a href="#/" aria-current={view === 'files' ? 'page' : undefined}>ファイル管理</a>
         <a href="#/logs" aria-current={view === 'logs' ? 'page' : undefined}>アクセス履歴</a>
+        <a href="#/settings" aria-current={view === 'settings' ? 'page' : undefined}>アカウント・認証設定</a>
       </nav>
       {view === 'logs' && <AccessLogs onExpired={onExpired} />}
+      {view === 'settings' && <AccountSettings onExpired={onExpired} />}
       <div className="workspace-grid" hidden={view !== 'files'}>
         <div className="stack">
           <section className="card" aria-labelledby="upload-heading">

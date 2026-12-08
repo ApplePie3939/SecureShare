@@ -31,6 +31,7 @@
 - TOTP秘密は32 bytesの`APP_ENCRYPTION_KEY`を用いて libsodium secretbox で暗号化する。鍵はbase64で環境変数へ保存する。
 - 認証試行のメールfingerprintは、別の`APP_HMAC_KEY`によるHMAC-SHA-256とする。
 - 共有tokenは`random_bytes(32)`、復旧コードは各16 bytes相当のランダム性を持たせる。
+- 復旧コードはBase32で表示し、正規化した値のSHA-256のみを保存する。初回発行・再発行には認証済みセッション、パスワード、未使用の現在のTOTPが必要。復旧コードによるMFAと発行時の再認証は、TOTPログインと試行上限を共有する。
 - 秘密値、完全なCookie、Authorization情報、POST本文はログへ出力しない。
 - バックアップは公開領域外へ置き、保存先の権限を所有者だけに制限する。
 

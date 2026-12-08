@@ -38,15 +38,14 @@ try {
     $actions = [
         'GET /api/v1/csrf' => static fn () => jsonData(['token' => csrfToken()]),
         'POST /api/v1/auth/login' => static fn () => jsonData(login(jsonBody())),
-        'POST /api/v1/auth/mfa/totp' => static fn () => jsonData(verifyTotp(jsonBody())),
+        'POST /api/v1/auth/mfa/totp' => static fn () => jsonData(verifyMfa(jsonBody())),
+        'POST /api/v1/auth/mfa/recovery' => static fn () => jsonData(verifyMfa(jsonBody(), recovery: true)),
+        'POST /api/v1/auth/recovery-codes' => static fn () => jsonData(regenerateRecoveryCodes(jsonBody())),
         'POST /api/v1/auth/logout' => static function (): void {
             rotateSession([]);
             http_response_code(204);
         },
-        'GET /api/v1/auth/me' => static function (): void {
-            $user = adminUser();
-            jsonData(['id' => (int) $user['id'], 'email' => $user['email'], 'role' => $user['role'], 'recovery_codes_remaining' => 0]);
-        },
+        'GET /api/v1/auth/me' => static fn () => jsonData(currentAdmin()),
         'GET /api/v1/files' => static fn () => fileList((int) adminUser()['id']),
         'POST /api/v1/files' => static fn () => jsonData(uploadedFile((int) adminUser()['id']), 201),
         'GET /api/v1/files/usage' => static function (): void {

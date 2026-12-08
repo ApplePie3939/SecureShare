@@ -95,7 +95,9 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthStateResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401': { $ref: '#/components/responses/MfaUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /auth/mfa/recovery:
     post:
@@ -111,14 +113,20 @@ paths:
               type: object
               required: [code]
               properties:
-                code: { type: string, minLength: 8, maxLength: 32 }
+                code:
+                  type: string
+                  minLength: 26
+                  maxLength: 32
+                  description: ASCIIの空白とハイフンを除き、大文字に変換した結果がBase32の26文字。
       responses:
         '200':
           description: 完全認証成功
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthStateResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401': { $ref: '#/components/responses/MfaUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /auth/logout:
     post:
@@ -145,7 +153,7 @@ paths:
   /auth/recovery-codes:
     post:
       tags: [Auth]
-      summary: 復旧コードを再生成する
+      summary: 復旧コードを発行・再発行する
       operationId: regenerateRecoveryCodes
       security: [{ adminSession: [], csrfToken: [] }]
       requestBody:
@@ -175,9 +183,15 @@ paths:
                         type: array
                         minItems: 10
                         maxItems: 10
-                        items: { type: string }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+                        items: { type: string, pattern: '^[A-Z2-7]{6}(-[A-Z2-7]{6}){3}-[A-Z2-7]{2}$' }
+        '401':
+          description: セッション無効または失効（UNAUTHORIZED）、パスワードまたはTOTPが不一致・再利用（REAUTH_FAILED）。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /files:
     get:
       tags: [Files]
@@ -498,6 +512,11 @@ components:
   responses:
     Unauthorized:
       description: 未認証、MFA未完了、またはセッション失効
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    MfaUnauthorized:
+      description: コードが無効または再利用（UNAUTHORIZED）、MFA待ちセッションが無効または失効（MFA_SESSION_EXPIRED）。
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
