@@ -14,9 +14,10 @@ type Share = {
 };
 
 const statuses = { active: '有効', expired: '期限切れ', revoked: '停止中', limit_reached: '回数上限に到達' };
+const demo = import.meta.env.MODE === 'demo';
 
 export function ShareForm({ file, onClose, onExpired }: {
-  file: { id: number; name: string }; onClose: () => void; onExpired: () => void;
+  file: { id: number; name: string }; onClose: () => void; onExpired?: () => void;
 }) {
   const [shares, setShares] = useState<Share[]>();
   const [link, setLink] = useState<{ id: number; url: string }>();
@@ -38,7 +39,7 @@ export function ShareForm({ file, onClose, onExpired }: {
       if (!controller.signal.aborted) setShares((existing) => existing ?? result);
     }).catch((failure: unknown) => {
       if (controller.signal.aborted) return;
-      if (failure instanceof ApiError && failure.status === 401) onExpired();
+      if (failure instanceof ApiError && failure.status === 401 && onExpired) onExpired();
       else setHistoryError(message(failure));
     });
     return () => controller.abort();
@@ -67,7 +68,7 @@ export function ShareForm({ file, onClose, onExpired }: {
       const input = element.elements.namedItem('password');
       if (input instanceof HTMLInputElement) input.value = '';
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) onExpired();
+      if (failure instanceof ApiError && failure.status === 401 && onExpired) onExpired();
       else setError(message(failure));
     } finally {
       setBusy(false);
@@ -108,15 +109,18 @@ export function ShareForm({ file, onClose, onExpired }: {
             {[1, 3, 5].map((limit) => <option key={limit} value={limit}>{limit}回</option>)}
           </select></label>
         </div>
-        <label>共有パスワード（任意）<input name="password" type="password" autoComplete="new-password" minLength={8}
-          maxLength={256} aria-describedby="password-hint" /></label>
-        <p id="password-hint" className="muted small">設定する場合は8〜128文字</p>
+        {!demo && <>
+          <label>共有パスワード（任意）<input name="password" type="password" autoComplete="new-password" minLength={8}
+            maxLength={256} aria-describedby="password-hint" /></label>
+          <p id="password-hint" className="muted small">設定する場合は8〜128文字</p>
+        </>}
         {error && <p className="notice error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{busy ? 'リンクを作成中…' : '共有リンクを作成'}</button>
       </form>
       {link && <section className="issued">
         <label>発行した共有リンク<input ref={urlInput} value={link.url} readOnly onClick={(event) => event.currentTarget.select()} /></label>
         <button type="button" onClick={copy}>リンクをコピー</button>
+        {demo && <a className="demo-link" href={link.url} target="_blank" rel="noopener">受け取り画面を別タブで開く</a>}
         <p className="muted small">この画面を閉じる前にリンクをコピーしてください。</p>
         {copyStatus && <p className="notice success" role="status">{copyStatus}</p>}
       </section>}

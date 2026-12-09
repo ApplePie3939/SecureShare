@@ -5,7 +5,9 @@ export class ApiError extends Error {
 }
 
 export async function request(path: string, options?: RequestInit) {
-  const response = await fetch('/api/v1' + path, { ...options, cache: 'no-store' });
+  const response = import.meta.env.MODE === 'demo'
+    ? await (await import('./demoApi')).demoRequest(path, options)
+    : await fetch('/api/v1' + path, { ...options, cache: 'no-store' });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const error = body?.error;

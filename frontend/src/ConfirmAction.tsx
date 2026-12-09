@@ -8,7 +8,7 @@ export function ConfirmAction({ title, action, children, onConfirm, onClose, onE
   children: ReactNode;
   onConfirm: () => Promise<void>;
   onClose: () => void;
-  onExpired: () => void;
+  onExpired?: () => void;
 }) {
   const heading = useId();
   const description = useId();
@@ -37,7 +37,7 @@ export function ConfirmAction({ title, action, children, onConfirm, onClose, onE
       await onConfirm();
       close();
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) onExpired();
+      if (failure instanceof ApiError && failure.status === 401 && onExpired) onExpired();
       else setError(message(failure));
     } finally {
       setBusy(false);

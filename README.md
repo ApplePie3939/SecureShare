@@ -2,6 +2,19 @@
 
 管理者がファイルを登録して共有リンクを発行し、受け手がブラウザからダウンロードできます。現在はローカルでこの流れを確認できます。
 
+## GitHub Pages デモ
+
+[操作デモ](https://applepie3939.github.io/SecureShare/) では、サンプルTXTの登録、共有リンクの発行、プレビュー、ダウンロードを試せます。発行したリンクと取得回数はブラウザ内に保存されます。発行したリンクは同じブラウザの別タブで開きます。別端末で受け取り画面を試す場合は、[固定サンプル](https://applepie3939.github.io/SecureShare/#/s/demo-sample) を開いてください。
+
+ローカルでデモをプレビューするには、依存関係をインストールした後に次を実行します。
+
+```powershell
+npm.cmd --prefix frontend run build:demo
+npm.cmd --prefix frontend run preview:demo
+```
+
+プレビューは [https://localhost:5174/SecureShare/](https://localhost:5174/SecureShare/) で、ローカル用の自己署名証明書を使用します。更新を公開するときは、GitHub の Pages 設定で公開元を GitHub Actions に設定し、`main` から `Publish SecureShare demo` を手動実行します。
+
 ## ローカルで起動
 
 Docker Desktop（Linux コンテナ）と Node.js 24 を使います。PowerShell でリポジトリのルートから実行します。

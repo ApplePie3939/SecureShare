@@ -45,6 +45,8 @@ label { display: grid; gap: .35rem; font-weight: 650; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; font-size: 1.12rem; font-weight: 750; letter-spacing: -.025em; }
 .brand-mark { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem; background: #b8ddd5; color: #113f39; }
 .topbar-label { color: #c2d9d7; font-size: .86rem; }
+.demo-nav { max-width: 76rem; margin: auto; padding: .75rem clamp(1rem, 4vw, 2rem) 0; }
+.demo-link { color: var(--accent-dark); overflow-wrap: anywhere; }
 .workspace { max-width: 76rem; margin: auto; padding: 2.5rem clamp(1rem, 4vw, 2rem) 3rem; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
 .workspace-grid[hidden] { display: none; }

@@ -13,7 +13,15 @@ type FileList = { data: RecordFile[]; meta: { total_pages: number } };
 type Usage = { used_bytes: number; limit_bytes: number };
 type State = 'loading' | 'guest' | 'mfa_pending' | 'authenticated' | 'unreachable';
 type AdminView = 'files' | 'logs' | 'settings';
+type Account = {
+  email: string;
+  logout: () => Promise<void>;
+  logoutBusy: boolean;
+  logoutError: string;
+  onExpired: () => void;
+};
 const viewTitles = { files: 'ファイル管理', logs: 'アクセス履歴', settings: 'アカウント・認証設定' };
+const demo = import.meta.env.MODE === 'demo';
 
 export function Admin({ view }: { view: AdminView }) {
   const [state, setState] = useState<State>('loading');
@@ -99,8 +107,7 @@ export function Admin({ view }: { view: AdminView }) {
   }
 
   if (state === 'authenticated') {
-    return <Workspace view={view} email={user?.email ?? ''} logout={logout} logoutBusy={busy} logoutError={error}
-      onExpired={onExpired} />;
+    return <Workspace view={view} account={{ email: user?.email ?? '', logout, logoutBusy: busy, logoutError: error, onExpired }} />;
   }
 
   return (
@@ -140,9 +147,8 @@ export function Admin({ view }: { view: AdminView }) {
   );
 }
 
-function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: {
-  view: AdminView; email: string; logout: () => Promise<void>; logoutBusy: boolean; logoutError: string; onExpired: () => void;
-}) {
+export function Workspace({ view, account }: { view: AdminView; account?: Account }) {
+  const onExpired = account?.onExpired;
   const [files, setFiles] = useState<FileList>();
   const [usage, setUsage] = useState<Usage>();
   const [selected, setSelected] = useState<File>();
@@ -181,7 +187,7 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
       setUsage(storage);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      if (error instanceof ApiError && error.status === 401) onExpired();
+      if (error instanceof ApiError && error.status === 401 && onExpired) onExpired();
       else setListError(message(error));
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -202,19 +208,19 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || busy) return;
+    if (busy || (!demo && !selected)) return;
     setUploadError('');
     setNotice('');
-    if (selected.size > 20 * 1024 ** 2) {
+    if (selected && selected.size > 20 * 1024 ** 2) {
       setUploadError('1ファイルの上限は20 MiBです。');
       return;
     }
     setBusy(true);
     const element = event.currentTarget;
     const form = new FormData();
-    form.set('file', selected);
+    if (selected) form.set('file', selected);
     try {
-      const result = await post('/files', form);
+      const result = await post('/files', demo ? undefined : form);
       const { data: file }: { data: RecordFile } = await result.json();
       element.reset();
       setSelected(undefined);
@@ -222,10 +228,10 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
       setTerm('');
       setSearch('');
       revise((value) => value + 1);
-      setNotice(file.name + 'をアップロードしました。');
+      setNotice(file.name + (demo ? 'を登録しました。' : 'をアップロードしました。'));
       setShareFile(file);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) onExpired();
+      if (error instanceof ApiError && error.status === 401 && onExpired) onExpired();
       else setUploadError(message(error));
     } finally {
       setBusy(false);
@@ -244,41 +250,49 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
   return (
     <main className="workspace">
       <div className="page-heading">
-        <div><h1>{viewTitles[view]}</h1><p className="muted">{email}</p></div>
-        <button onClick={logout} disabled={logoutBusy}>ログアウト</button>
+        <div>
+          <h1>{viewTitles[view]}</h1>
+          {account && <p className="muted">{account.email}</p>}
+          {demo && <p className="muted">サンプルを登録すると、発行したリンクを同じブラウザの別タブで試せます。</p>}
+        </div>
+        {account && <button onClick={account.logout} disabled={account.logoutBusy}>ログアウト</button>}
       </div>
-      {logoutError && <p className="notice error" role="alert">{logoutError}</p>}
-      <nav className="workspace-nav" aria-label="管理画面">
+      {account?.logoutError && <p className="notice error" role="alert">{account.logoutError}</p>}
+      {account && <nav className="workspace-nav" aria-label="管理画面">
         <a href="#/" aria-current={view === 'files' ? 'page' : undefined}>ファイル管理</a>
         <a href="#/logs" aria-current={view === 'logs' ? 'page' : undefined}>アクセス履歴</a>
         <a href="#/settings" aria-current={view === 'settings' ? 'page' : undefined}>アカウント・認証設定</a>
-      </nav>
-      {view === 'logs' && <AccessLogs onExpired={onExpired} />}
-      {view === 'settings' && <AccountSettings onExpired={onExpired} />}
+      </nav>}
+      {account && view === 'logs' && <AccessLogs onExpired={account.onExpired} />}
+      {account && view === 'settings' && <AccountSettings onExpired={account.onExpired} />}
       <div className="workspace-grid" hidden={view !== 'files'}>
         <div className="stack">
           <section className="card" aria-labelledby="upload-heading">
-            <h2 id="upload-heading">アップロード</h2>
+            <h2 id="upload-heading">{demo ? 'サンプルファイル' : 'アップロード'}</h2>
             <form className="form" onSubmit={upload}>
-              <label className="file-picker" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-                event.preventDefault();
-                if (busy) return;
-                if (event.dataTransfer.files.length !== 1) {
-                  setUploadError('ファイルは1つずつ選択してください。');
-                  return;
-                }
-                if (fileInput.current) fileInput.current.value = '';
-                selectFile(event.dataTransfer.files[0]);
-              }}>
-                ファイルを選択、またはここにドロップ
-                <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.zip,.docx,.xlsx"
-                  onChange={(event) => selectFile(event.target.files?.[0])} disabled={busy} />
-              </label>
-              {selected && <p className="muted small filename">選択中 · {selected.name}（{bytes(selected.size)}）</p>}
-              <p className="muted small">1ファイル20 MiBまで。信頼できるファイルを選択してください。</p>
+              {!demo && <>
+                <label className="file-picker" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+                  event.preventDefault();
+                  if (busy) return;
+                  if (event.dataTransfer.files.length !== 1) {
+                    setUploadError('ファイルは1つずつ選択してください。');
+                    return;
+                  }
+                  if (fileInput.current) fileInput.current.value = '';
+                  selectFile(event.dataTransfer.files[0]);
+                }}>
+                  ファイルを選択、またはここにドロップ
+                  <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.zip,.docx,.xlsx"
+                    onChange={(event) => selectFile(event.target.files?.[0])} disabled={busy} />
+                </label>
+                {selected && <p className="muted small filename">選択中 · {selected.name}（{bytes(selected.size)}）</p>}
+                <p className="muted small">1ファイル20 MiBまで。信頼できるファイルを選択してください。</p>
+              </>}
               {uploadError && <p className="notice error" role="alert">{uploadError}</p>}
               {notice && <p className="notice success" role="status">{notice}</p>}
-              <button className="primary" disabled={!selected || busy}>{busy ? 'アップロード中…' : 'アップロード'}</button>
+              {demo
+                ? <button className="primary" disabled={busy}>{busy ? '登録中…' : 'サンプルファイルを登録'}</button>
+                : <button className="primary" disabled={!selected || busy}>{busy ? 'アップロード中…' : 'アップロード'}</button>}
             </form>
           </section>
           <section className="card" aria-labelledby="files-heading">
@@ -297,7 +311,8 @@ function Workspace({ view, email, logout, logoutBusy, logoutError, onExpired }: 
             {deleteNotice && <p className="notice success filename" role="status">{deleteNotice}</p>}
             {listError ? <div className="notice error" role="alert">{listError} <button onClick={() => revise((value) => value + 1)}>再試行</button></div>
               : loading && !files ? <p role="status">ファイルを読み込み中…</p>
-                : files?.data.length === 0 ? <p className="empty">{search ? '一致するファイルがありません。' : 'アップロード済みのファイルはありません。'}</p>
+                : files?.data.length === 0 ? <p className="empty">{search ? '一致するファイルがありません。'
+                  : demo ? '登録済みのサンプルファイルはありません。' : 'アップロード済みのファイルはありません。'}</p>
                   : <ul className="files" aria-busy={loading}>
                     {files?.data.map((file) => <li key={file.id}>
                       <div><strong className="filename">{file.name}</strong><div className="muted small">{bytes(file.size_bytes)} · {date(file.created_at)}</div></div>

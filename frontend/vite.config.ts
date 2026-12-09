@@ -9,8 +9,14 @@ const headers = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' wss://localhost:5173; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 };
 
-export default defineConfig({
-  plugins: [basicSsl({ domains: ['localhost'] })],
-  server: { host: 'localhost', port: 5173, strictPort: true, proxy, headers },
-  preview: { host: 'localhost', port: 5173, strictPort: true, proxy, headers },
+export default defineConfig(({ mode }) => {
+  const demo = mode === 'demo';
+  const local = { host: 'localhost', port: demo ? 5174 : 5173, strictPort: true, proxy: demo ? {} : proxy, headers };
+  return {
+    base: demo ? '/SecureShare/' : '/',
+    build: { outDir: demo ? 'dist-demo' : 'dist' },
+    plugins: [basicSsl({ domains: ['localhost'] })],
+    server: local,
+    preview: local,
+  };
 });

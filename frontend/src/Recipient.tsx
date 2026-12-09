@@ -16,7 +16,7 @@ type PublicShare = {
 
 const paths = '/public/shares/';
 const missing = 'この共有リンクは利用できません。送信者にリンクの再発行をご依頼ください。';
-const contextKey = 'secureshare.public.context';
+const contextKey = import.meta.env.MODE === 'demo' ? 'secureshare.demo.public.context' : 'secureshare.public.context';
 
 async function readShare(response: Response): Promise<PublicShare> {
   const tag = response.headers.get('X-Share-Context');
